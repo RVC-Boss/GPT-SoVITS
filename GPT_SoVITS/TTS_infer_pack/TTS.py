@@ -1761,15 +1761,15 @@ class TTS:
                 max_audio = np.abs(audio).max()
                 if max_audio > 1:
                     audio /= max_audio
-                audio = (audio * 32768).astype(np.int16)
+                audio = (np.clip(audio, -1.0, 1.0) * 32767).astype(np.int16)
             else:
                 audio = audio.cpu().numpy()
-                audio = (audio * 32768).astype(np.int16)
+                audio = (np.clip(audio, -1.0, 1.0) * 32767).astype(np.int16)
             t2 = time.perf_counter()
             print(f"超采样用时：{t2 - t1:.3f}s")
         else:
             audio = audio.cpu().numpy()
-            audio = (audio * 32768).astype(np.int16)
+            audio = (np.clip(audio, -1.0, 1.0) * 32767).astype(np.int16)
 
 
         # try:
