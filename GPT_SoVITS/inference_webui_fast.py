@@ -28,7 +28,6 @@ import json
 import logging
 import os
 import random
-import re
 import sys
 
 import torch
@@ -135,7 +134,7 @@ cut_method = {
     i18n("按标点符号切"): "cut5",
 }
 
-from config import change_choices, get_weights_names, name2gpt_path, name2sovits_path
+from config import change_choices, custom_sort_key, get_weights_names, name2gpt_path, name2sovits_path
 
 SoVITS_names, GPT_names = get_weights_names()
 from config import pretrained_sovits_name
@@ -228,14 +227,6 @@ def inference(
             yield item, actual_seed
     except NO_PROMPT_ERROR:
         gr.Warning(i18n("v3、v4、v5 均不支持无参考文本模式，请填写参考文本！"))
-
-
-def custom_sort_key(s):
-    # 使用正则表达式提取字符串中的数字部分和非数字部分
-    parts = re.split("(\d+)", s)
-    # 将数字部分转换为整数，非数字部分保持不变
-    parts = [int(part) if part.isdigit() else part for part in parts]
-    return parts
 
 
 if os.path.exists("./weight.json"):
