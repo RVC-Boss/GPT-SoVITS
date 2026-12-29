@@ -24,19 +24,9 @@ now_dir = os.getcwd()
 sys.path.append(now_dir)
 sys.path.append(f"{now_dir}/GPT_SoVITS/eres2net")
 from tools.my_utils import clean_path
-from time import time as ttime
-import shutil
+from tools.file_utils import my_save
 from ERes2NetV2 import ERes2NetV2
 import kaldi as Kaldi
-
-
-def my_save(fea, path):  #####fix issue: torch.save doesn't support chinese path
-    dir = os.path.dirname(path)
-    name = os.path.basename(path)
-    # tmp_path="%s/%s%s.pth"%(dir,ttime(),i_part)
-    tmp_path = "%s%s.pth" % (ttime(), i_part)
-    torch.save(fea, tmp_path)
-    shutil.move(tmp_path, "%s/%s" % (dir, name))
 
 
 sv_cn_dir = "%s/7-sv_cn" % (opt_dir)
