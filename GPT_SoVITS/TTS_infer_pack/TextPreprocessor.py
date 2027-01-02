@@ -56,14 +56,24 @@ class TextPreprocessor:
         self.device = device
         self.bert_lock = threading.RLock()
 
-    def preprocess(self, text: str, lang: str, text_split_method: str, version: str = "v2") -> List[Dict]:
+    def preprocess(
+        self,
+        text: str,
+        lang: str,
+        text_split_method: str,
+        version: str = "v2",
+        pinyin_tokens: List[str] = None,
+    ) -> List[Dict]:
         print(f"############ {i18n('切分文本')} ############")
         text = self.replace_consecutive_punctuation(text)
         texts = self.pre_seg_text(text, lang, text_split_method)
         result = []
+        cursor = {"i": 0} if pinyin_tokens else None
         print(f"############ {i18n('提取文本Bert特征')} ############")
         for text in tqdm(texts):
-            phones, bert_features, norm_text = self.segment_and_extract_feature_for_text(text, lang, version)
+            phones, bert_features, norm_text = self.segment_and_extract_feature_for_text(
+                text, lang, version, pinyin_tokens=pinyin_tokens, cursor=cursor
+            )
             if phones is None or norm_text == "":
                 continue
             res = {
@@ -115,11 +125,26 @@ class TextPreprocessor:
         return texts
 
     def segment_and_extract_feature_for_text(
-        self, text: str, language: str, version: str = "v1"
+        self,
+        text: str,
+        language: str,
+        version: str = "v1",
+        pinyin_tokens: List[str] = None,
+        cursor: Dict = None,
     ) -> Tuple[list, torch.Tensor, str]:
-        return self.get_phones_and_bert(text, language, version)
+        return self.get_phones_and_bert(
+            text, language, version, pinyin_tokens=pinyin_tokens, cursor=cursor
+        )
 
-    def get_phones_and_bert(self, text: str, language: str, version: str, final: bool = False):
+    def get_phones_and_bert(
+        self,
+        text: str,
+        language: str,
+        version: str,
+        final: bool = False,
+        pinyin_tokens: List[str] = None,
+        cursor: Dict = None,
+    ):
         with self.bert_lock:
             text = re.sub(r' {2,}', ' ', text)
             textlist = []
@@ -172,9 +197,23 @@ class TextPreprocessor:
             phones_list = []
             bert_list = []
             norm_text_list = []
+            pos = cursor["i"] if cursor is not None else 0
+            use_tokens = bool(pinyin_tokens)
+            if use_tokens:
+                from text.g2p_preview import g2p_segment
             for i in range(len(textlist)):
                 lang = langlist[i]
-                phones, word2ph, norm_text = self.clean_text_inf(textlist[i], lang, version)
+                if use_tokens:
+                    res = g2p_segment(
+                        textlist[i], lang, version, pinyin_tokens=pinyin_tokens, token_offset=pos
+                    )
+                    if lang in ("zh", "yue"):
+                        pos += res["used_tokens"]
+                    phones = cleaned_text_to_sequence(res["phones"], version)
+                    word2ph = res["word2ph"]
+                    norm_text = res["norm_text"]
+                else:
+                    phones, word2ph, norm_text = self.clean_text_inf(textlist[i], lang, version)
                 bert = self.get_bert_inf(phones, word2ph, norm_text, lang)
                 phones_list.append(phones)
                 norm_text_list.append(norm_text)
@@ -184,7 +223,12 @@ class TextPreprocessor:
             norm_text = "".join(norm_text_list)
 
             if not final and len(phones) < 6:
-                return self.get_phones_and_bert("." + text, language, version, final=True)
+                return self.get_phones_and_bert(
+                    "." + text, language, version, final=True, pinyin_tokens=pinyin_tokens, cursor=cursor
+                )
+
+            if cursor is not None:
+                cursor["i"] = pos
 
             return phones, bert, norm_text
 
