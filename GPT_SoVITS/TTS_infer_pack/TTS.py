@@ -1314,7 +1314,13 @@ class TTS:
         t1 = time.perf_counter()
         data: list = None
         if not (return_fragment or streaming_mode):
-            data = self.text_preprocessor.preprocess(text, text_lang, text_split_method, self.configs.version)
+            data = self.text_preprocessor.preprocess(
+                text,
+                text_lang,
+                text_split_method,
+                self.configs.version,
+                pinyin_tokens=inputs.get("pinyin_tokens"),
+            )
             if len(data) == 0:
                 yield 16000, np.zeros(int(16000), dtype=np.int16)
                 return

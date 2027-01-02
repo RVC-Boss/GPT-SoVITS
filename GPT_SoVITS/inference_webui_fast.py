@@ -68,6 +68,8 @@ from module.models_v5 import V5_VERSIONS
 from tools.acceleration import cuda_graph_available, flash_attention_available
 from tools.assets import css, js, top_html
 from tools.i18n.i18n import I18nAuto, scan_language_list
+from text import g2p_ui
+from text.pinyin_tools import split_edit_tokens
 
 language = os.environ.get("language", "Auto")
 language = sys.argv[-1] if sys.argv[-1] in scan_language_list() else language
@@ -189,6 +191,7 @@ def inference(
     sample_steps=None,
     super_sampling=False,
     cfg_rate=None,
+    pinyin_edit=None,
 ):
     if sample_steps is None:
         sample_steps = 4 if tts_pipeline.configs.version == "v5turbo" else 32
@@ -221,6 +224,7 @@ def inference(
         "sample_steps": int(sample_steps),
         "cfg_rate": float(cfg_rate),
         "super_sampling": super_sampling,
+        "pinyin_tokens": split_edit_tokens(pinyin_edit) if pinyin_edit else [],
     }
     inputs.update(CACHE_DIT)   # cache-dit (DBCache), off unless the UI / env enables it
     try:
@@ -406,6 +410,10 @@ with gr.Blocks(title="GPT-SoVITS WebUI", analytics_enabled=False, js=js, css=css
                 label=i18n("需要合成的文本的语种"), choices=list(dict_language.keys()), value=i18n("中文")
             )
 
+    g2p_panel = g2p_ui.create_panel()
+    g2p_ui.wire_panel(g2p_panel, text, text_language, lambda: version, lambda: dict_language)
+    g2p_edit = g2p_panel["edit"]
+
     with gr.Group():
         gr.Markdown(value=i18n("推理设置"))
         with gr.Row():
@@ -525,8 +533,14 @@ with gr.Blocks(title="GPT-SoVITS WebUI", analytics_enabled=False, js=js, css=css
                 sample_steps,
                 super_sampling,
                 cfg_rate,
+                g2p_edit,
             ],
             [output, seed],
+        ).then(
+            fn=g2p_panel["refresh"],
+            inputs=[text, text_language],
+            outputs=g2p_panel["outputs"],
+            show_progress="hidden",
         )
         stop_infer.click(tts_pipeline.stop, [], [])
         SoVITS_dropdown.change(
@@ -580,7 +594,6 @@ with gr.Blocks(title="GPT-SoVITS WebUI", analytics_enabled=False, js=js, css=css
 
             text_opt = gr.Textbox(label=i18n("切分后文本"), value="", lines=4)
             cut_text.click(to_cut, [text_inp, _how_to_cut], [text_opt])
-        gr.Markdown(value=i18n("后续将支持转音素、手工修改音素、语音合成分步执行。"))
 
 if __name__ == "__main__":
     app.queue().launch(  # concurrency_count=511, max_size=1022

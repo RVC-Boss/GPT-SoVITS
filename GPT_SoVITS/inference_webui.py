@@ -123,6 +123,9 @@ from AR.models.t2s_lightning_module import Text2SemanticLightningModule
 from peft import LoraConfig, get_peft_model
 from text import cleaned_text_to_sequence
 from text.cleaner import clean_text
+from text.g2p_preview import g2p_segment, split_lang_segments
+from text.pinyin_tools import split_edit_tokens
+from text import g2p_ui
 
 from tools.assets import css, js, top_html
 from tools.i18n.i18n import I18nAuto, scan_language_list
@@ -695,61 +698,25 @@ def get_first(text):
 from text import chinese
 
 
-def get_phones_and_bert(text, language, version, final=False):
+def get_phones_and_bert(text, language, version, final=False, pinyin_tokens=None, cursor=None):
+    """G2P + BERT；pinyin_tokens 为编辑后的音节，cursor 跨文本块累计消费位置。"""
     text = re.sub(r' {2,}', ' ', text)
-    textlist = []
-    langlist = []
-    if language == "all_zh":
-        for tmp in LangSegmenter.getTexts(text,"zh"):
-            langlist.append(tmp["lang"])
-            textlist.append(tmp["text"])
-    elif language == "all_yue":
-        for tmp in LangSegmenter.getTexts(text,"zh"):
-            if tmp["lang"] == "zh":
-                tmp["lang"] = "yue"
-            langlist.append(tmp["lang"])
-            textlist.append(tmp["text"])
-    elif language == "all_ja":
-        for tmp in LangSegmenter.getTexts(text,"ja"):
-            langlist.append(tmp["lang"])
-            textlist.append(tmp["text"])
-    elif language == "all_ko":
-        for tmp in LangSegmenter.getTexts(text,"ko"):
-            langlist.append(tmp["lang"])
-            textlist.append(tmp["text"])
-    elif language == "en":
-        langlist.append("en")
-        textlist.append(text)
-    elif language == "auto":
-        for tmp in LangSegmenter.getTexts(text):
-            langlist.append(tmp["lang"])
-            textlist.append(tmp["text"])
-    elif language == "auto_yue":
-        for tmp in LangSegmenter.getTexts(text):
-            if tmp["lang"] == "zh":
-                tmp["lang"] = "yue"
-            langlist.append(tmp["lang"])
-            textlist.append(tmp["text"])
-    else:
-        for tmp in LangSegmenter.getTexts(text):
-            if langlist:
-                if (tmp["lang"] == "en" and langlist[-1] == "en") or (tmp["lang"] != "en" and langlist[-1] != "en"):
-                    textlist[-1] += tmp["text"]
-                    continue
-            if tmp["lang"] == "en":
-                langlist.append(tmp["lang"])
-            else:
-                # 因无法区别中日韩文汉字,以用户输入为准
-                langlist.append(language)
-            textlist.append(tmp["text"])
+    segments = split_lang_segments(text, language)
+    textlist = [t for _, t in segments]
+    langlist = [l for l, _ in segments]
     print(textlist)
     print(langlist)
+    pos = cursor["i"] if cursor is not None else 0
     phones_list = []
     bert_list = []
     norm_text_list = []
-    for i in range(len(textlist)):
-        lang = langlist[i]
-        phones, word2ph, norm_text = clean_text_inf(textlist[i], lang, version)
+    for lang, seg_text in segments:
+        res = g2p_segment(seg_text, lang, version, pinyin_tokens=pinyin_tokens, token_offset=pos)
+        if lang in ("zh", "yue"):
+            pos += res["used_tokens"]
+        phones = cleaned_text_to_sequence(res["phones"], version)
+        word2ph = res["word2ph"]
+        norm_text = res["norm_text"]
         bert = get_bert_inf(phones, word2ph, norm_text, lang)
         phones_list.append(phones)
         norm_text_list.append(norm_text)
@@ -759,7 +726,12 @@ def get_phones_and_bert(text, language, version, final=False):
     norm_text = "".join(norm_text_list)
 
     if not final and len(phones) < 6:
-        return get_phones_and_bert("." + text, language, version, final=True)
+        return get_phones_and_bert(
+            "." + text, language, version, final=True, pinyin_tokens=pinyin_tokens, cursor=cursor
+        )
+
+    if cursor is not None:
+        cursor["i"] = pos
 
     return phones, bert.to(dtype), norm_text
 
@@ -840,6 +812,36 @@ def audio_sr(audio, sr):
     return sr_model(audio, sr)
 
 
+def cut_and_prepare_texts(text, text_language, how_to_cut, verbose=True):
+    """按 how_to_cut 切分文本，返回 [(原序号, 文本)]。"""
+    if how_to_cut == i18n("凑四句一切"):
+        text = cut1(text)
+    elif how_to_cut == i18n("凑50字一切"):
+        text = cut2(text)
+    elif how_to_cut == i18n("按中文句号。切"):
+        text = cut3(text)
+    elif how_to_cut == i18n("按英文句号.切"):
+        text = cut4(text)
+    elif how_to_cut == i18n("按标点符号切"):
+        text = cut5(text)
+    while "\n\n" in text:
+        text = text.replace("\n\n", "\n")
+    if verbose:
+        print(i18n("实际输入的目标文本(切句后):"), text)
+    texts = text.split("\n")
+    texts = process_text(texts)
+    texts = merge_short_text_in_array(texts, 5)
+    chunks = []
+    for i_text, text in enumerate(texts):
+        # 解决输入目标文本的空行导致报错的问题
+        if len(text.strip()) == 0:
+            continue
+        if text[-1] not in splits:
+            text += "。" if text_language != "en" else "."
+        chunks.append((i_text, text))
+    return chunks
+
+
 ##ref_wav_path+prompt_text+prompt_language+text(单个)+text_language+top_k+top_p+temperature
 # cache_tokens={}#暂未实现清理机制
 cache = {}
@@ -895,6 +897,7 @@ def get_tts_wav(
     use_cuda_graph=True,
     use_flash_attention=True,
     cfg_rate=None,
+    pinyin_edit=None,
 ):
     global cache, t2s_model_cudagraph
     if sample_steps is None:
@@ -963,36 +966,21 @@ def get_tts_wav(
     t1 = ttime()
     t.append(t1 - t0)
 
-    if how_to_cut == i18n("凑四句一切"):
-        text = cut1(text)
-    elif how_to_cut == i18n("凑50字一切"):
-        text = cut2(text)
-    elif how_to_cut == i18n("按中文句号。切"):
-        text = cut3(text)
-    elif how_to_cut == i18n("按英文句号.切"):
-        text = cut4(text)
-    elif how_to_cut == i18n("按标点符号切"):
-        text = cut5(text)
-    while "\n\n" in text:
-        text = text.replace("\n\n", "\n")
-    print(i18n("实际输入的目标文本(切句后):"), text)
-    texts = text.split("\n")
-    texts = process_text(texts)
-    texts = merge_short_text_in_array(texts, 5)
+    chunks = cut_and_prepare_texts(text, text_language, how_to_cut)
+    # 修改后的拼音（按汉字顺序消费）
+    pinyin_tokens = split_edit_tokens(pinyin_edit) if pinyin_edit else []
+    edit_cursor = {"i": 0}
     audio_opt = []
     ###s2v3暂不支持ref_free
     if not ref_free:
         phones1, bert1, norm_text1 = get_phones_and_bert(prompt_text, prompt_language, version)
 
     prepared_texts = []
-    for i_text, text in enumerate(texts):
-        # 解决输入目标文本的空行导致报错的问题
-        if len(text.strip()) == 0:
-            continue
-        if text[-1] not in splits:
-            text += "。" if text_language != "en" else "."
+    for i_text, text in chunks:
         print(i18n("实际输入的目标文本(每句):"), text)
-        phones2, bert2, norm_text2 = get_phones_and_bert(text, text_language, version)
+        phones2, bert2, norm_text2 = get_phones_and_bert(
+            text, text_language, version, pinyin_tokens=pinyin_tokens, cursor=edit_cursor
+        )
         print(i18n("前端处理后的文本(每句):"), norm_text2)
         if not ref_free:
             bert = torch.cat([bert1, bert2], 1)
@@ -1000,7 +988,14 @@ def get_tts_wav(
         else:
             bert = bert2
             all_phoneme_ids = torch.LongTensor(phones2).to(device)
-        prepared_texts.append((i_text, phones2, all_phoneme_ids, bert.to(device)))
+        # 缓存键带音素序列，改音后重新生成
+        cache_key = (i_text, tuple(phones2))
+        prepared_texts.append((cache_key, phones2, all_phoneme_ids, bert.to(device)))
+    if pinyin_tokens and edit_cursor["i"] < len(pinyin_tokens):
+        print(
+            i18n("警告：编辑框拼音数量多于文本汉字数，多出的 %d 个已忽略") % (len(pinyin_tokens) - edit_cursor["i"])
+        )
+
 
     t2 = ttime()
     pending_texts = [entry for entry in prepared_texts if not (if_freeze and entry[0] in cache)]
@@ -1017,43 +1012,60 @@ def get_tts_wav(
         use_accel = t2s_model_cudagraph is not None and t2s_model_cudagraph.prepare(
             use_cuda_graph, use_flash_attention
         )
-        with torch.no_grad():
+        # 短句偶发提前 EOS（语义仅 1~4 帧，解码近静音），不足 16 帧（约 0.64s）时重试
+        min_semantic_frames = 16
+        max_semantic_retries = 10
+
+        def _infer_semantic(phones_i, bert_i):
             if use_accel:
-                for i_text, _, phones, bert in pending_texts:
-                    tokens, token_lengths = t2s_model_cudagraph.infer_batch(
-                        x=[phones],
-                        x_lens=torch.tensor([phones.shape[-1]], dtype=torch.long, device=device),
-                        prompts=None if ref_free else prompt,
-                        bert_feature=[bert],
-                        parallel_infer=False,
-                        use_cuda_graph=use_cuda_graph,
-                        use_flash_attention=use_flash_attention,
-                        top_k=top_k,
-                        top_p=top_p,
-                        temperature=temperature,
-                        early_stop_num=hz * max_sec,
-                        repetition_penalty=1.35,
+                tokens_i, token_lengths_i = t2s_model_cudagraph.infer_batch(
+                    x=[phones_i],
+                    x_lens=torch.tensor([phones_i.shape[-1]], dtype=torch.long, device=device),
+                    prompts=None if ref_free else prompt,
+                    bert_feature=[bert_i],
+                    parallel_infer=False,
+                    use_cuda_graph=use_cuda_graph,
+                    use_flash_attention=use_flash_attention,
+                    top_k=top_k,
+                    top_p=top_p,
+                    temperature=temperature,
+                    early_stop_num=hz * max_sec,
+                    repetition_penalty=1.35,
+                )
+                return tokens_i[0][: token_lengths_i[0]].reshape(1, 1, -1).clone()
+            pred_i, idx_i = t2s_model.model.infer_panel(
+                phones_i.unsqueeze(0),
+                torch.tensor([phones_i.shape[-1]], dtype=torch.long, device=device),
+                None if ref_free else prompt,
+                bert_i.unsqueeze(0),
+                top_k=top_k,
+                top_p=top_p,
+                temperature=temperature,
+                early_stop_num=hz * max_sec,
+                repetition_penalty=1.35,
+            )
+            return pred_i[:, -idx_i:].unsqueeze(0)
+
+        with torch.no_grad():
+            for cache_key, _, phones, bert in pending_texts:
+                sem = None
+                for attempt in range(max_semantic_retries):
+                    sem = _infer_semantic(phones, bert)
+                    if sem.shape[-1] >= min_semantic_frames:
+                        break
+                    print(
+                        "语义 token 过短(%d)，重试 %d/%d" % (sem.shape[-1], attempt + 1, max_semantic_retries)
                     )
-                    cache[i_text] = tokens[0][:token_lengths[0]].reshape(1, 1, -1).clone()
-            else:
-                for i_text, _, phones, bert in pending_texts:
-                    pred_semantic, idx = t2s_model.model.infer_panel(
-                        phones.unsqueeze(0),
-                        torch.tensor([phones.shape[-1]], dtype=torch.long, device=device),
-                        None if ref_free else prompt,
-                        bert.unsqueeze(0),
-                        top_k=top_k,
-                        top_p=top_p,
-                        temperature=temperature,
-                        early_stop_num=hz * max_sec,
-                        repetition_penalty=1.35,
+                cache[cache_key] = sem
+                if sem.shape[-1] < min_semantic_frames:
+                    gr.Warning(
+                        i18n("模型多次输出过短（可能静音），请检查参考音频与参考文本是否匹配，或更换参考音频")
                     )
-                    cache[i_text] = pred_semantic[:, -idx:].unsqueeze(0)
     t3 = ttime()
     t.extend([t2 - t1, t3 - t2, 0])
 
-    for i_text, phones2, _, _ in prepared_texts:
-        pred_semantic = cache[i_text]
+    for cache_key, phones2, _, _ in prepared_texts:
+        pred_semantic = cache[cache_key]
         t3 = ttime()
         is_v2pro = model_version in {"v2Pro", "v2ProPlus"}
         # print(23333,is_v2pro,model_version)
@@ -1474,6 +1486,8 @@ with gr.Blocks(title="GPT-SoVITS WebUI", analytics_enabled=False, js=js, css=css
             #     gr.Markdown(value=i18n("手工调整音素。当音素框不为空时使用手工音素输入推理，无视目标文本框。"))
             #     phoneme=gr.Textbox(label=i18n("音素框"), value="")
             #     get_phoneme_button = gr.Button(i18n("目标文本转音素"), variant="primary")
+        g2p_panel = g2p_ui.create_panel()
+        g2p_edit = g2p_panel["edit"]
         with gr.Row():
             inference_button = gr.Button(value=i18n("合成语音"), variant="primary", size="lg", scale=25)
             use_cuda_graph_checkbox = gr.Checkbox(
@@ -1516,9 +1530,11 @@ with gr.Blocks(title="GPT-SoVITS WebUI", analytics_enabled=False, js=js, css=css
                 use_cuda_graph_checkbox,
                 flash_attn_checkbox,
                 cfg_rate,
+                g2p_edit,
             ],
             [output],
         )
+        g2p_ui.wire_panel(g2p_panel, text, text_language, lambda: version, lambda: dict_language)
         SoVITS_dropdown.change(
             change_sovits_weights,
             [SoVITS_dropdown, prompt_language, text_language],
@@ -1536,6 +1552,11 @@ with gr.Blocks(title="GPT-SoVITS WebUI", analytics_enabled=False, js=js, css=css
                 inference_button,
                 cfg_rate,
             ],
+        ).then(
+            fn=g2p_panel["refresh"],
+            inputs=[text, text_language],
+            outputs=g2p_panel["outputs"],
+            show_progress="hidden",
         )
         GPT_dropdown.change(change_gpt_weights, [GPT_dropdown], [])
 
@@ -1553,7 +1574,6 @@ with gr.Blocks(title="GPT-SoVITS WebUI", analytics_enabled=False, js=js, css=css
         #     button3.click(cut3, [text_inp], [text_opt])
         #     button4.click(cut4, [text_inp], [text_opt])
         #     button5.click(cut5, [text_inp], [text_opt])
-        # gr.Markdown(html_center(i18n("后续将支持转音素、手工修改音素、语音合成分步执行。")))
 
 if __name__ == "__main__":
     app.queue().launch(  # concurrency_count=511, max_size=1022
