@@ -213,12 +213,7 @@ def g2p(text):
 
 
 def g2p_detail(norm_text, jyutping_tokens=None, token_offset=0):
-    """按字返回粤语 G2P 细节，可选按字覆盖粤拼（用于实时预览 / 手工改音后合成）。
-
-    jyutping_tokens: 粤拼音节列表（按汉字顺序），None 表示全部自动读音。
-    token_offset: jyutping_tokens 的起始下标（分块/分段合成时顺序消费）。
-    返回字段与 chinese2.g2p_detail 保持一致，便于前端统一渲染。
-    """
+    """按字返回粤语 G2P 细节；jyutping_tokens 不为 None 时按汉字顺序覆盖粤拼。"""
     from text.jyutping_tools import get_char_readings_yue, parse_jyutping_token
 
     jyutping_array = get_jyutping(norm_text)

@@ -1,8 +1,5 @@
 # -*- coding: utf-8 -*-
-"""G2P 实时预览：文本 -> 逐字拼音/音素列表、多音字候选、手工改音应用。
-
-预览与合成共用 ``g2p_segment``，保证"看到的"和"合成用的"一致。
-"""
+"""G2P 实时预览：逐字拼音/音素、多音字候选与手工改音。"""
 
 import html
 import re
@@ -82,16 +79,7 @@ def _is_editable_seg(seg_text, lang, version):
 
 
 def g2p_segment(seg_text, lang, version, pinyin_tokens=None, token_offset=0):
-    """对单个语种片段做 G2P，返回统一结构。
-
-    返回 dict:
-        phones: list[str]           音素（symbols2 符号字符串，已做 UNK 替换）
-        word2ph: list[int] | None
-        norm_text: str
-        used_tokens: int            本次消费的拼音音节槽位数（仅可编辑中文 > 0）
-        units: list[dict] | None    可编辑中文时的逐字细节（chinese2.g2p_detail）
-        editable: bool
-    """
+    """单段 G2P；返回 phones/word2ph/norm_text/used_tokens/units/editable。"""
     if _is_editable_seg(seg_text, lang, version):
         if lang == "yue":
             norm_text = cantonese.text_normalize(seg_text)
@@ -125,11 +113,7 @@ def g2p_segment(seg_text, lang, version, pinyin_tokens=None, token_offset=0):
 
 
 def preview_text_chunks(chunks, lang_code, version, edit_tokens=None):
-    """对切分后的文本块做 G2P 预览。
-
-    chunks: [(chunk_index, chunk_text), ...]
-    edit_tokens: None 表示自动读音；list[str] 表示按顺序覆盖汉字的读音。
-    """
+    """chunks 为 [(序号, 文本)]；edit_tokens 为 None 时取自动读音。"""
     result = {
         "segments": [],
         "total_han": 0,
@@ -189,7 +173,7 @@ def preview_text_chunks(chunks, lang_code, version, edit_tokens=None):
 
 
 def auto_tokens_list(result):
-    """按全局汉字顺序返回自动读音（编辑框/覆盖用）。"""
+    """按全局汉字顺序返回自动读音。"""
     out = []
     for seg in result["segments"]:
         for u in seg["units"] or []:
@@ -199,7 +183,7 @@ def auto_tokens_list(result):
 
 
 def auto_tokens_text(result):
-    """把预览结果里的自动读音拼成编辑框文本（仅可编辑中文汉字）。"""
+    """自动读音拼成文本。"""
     return " ".join(auto_tokens_list(result))
 
 
@@ -350,11 +334,7 @@ def _render_phone_seg(seg):
 
 
 def render_preview_html(result):
-    """渲染 G2P 预览 HTML（列表：序号 / 字 / 当前拼音 / 音素 / 多音字候选 / 说明）。
-
-    使用 div 网格而非 <table>，并逐项显式指定前景/背景色，避免被 Gradio 主题的
-    prose 样式（尤其是暗色主题）覆盖导致对比度不足。
-    """
+    """渲染旧版列表 HTML（用 div 网格并显式指定颜色，避免 Gradio 主题覆盖）。"""
     body = []
     if result.get("empty_input"):
         body.append(
@@ -436,10 +416,7 @@ def render_status_html(result):
     return _CSS + f'<div class="g2p-box not-prose"><div class="g2p-status">{status_bits}{notes_html}</div></div>'
 
 
-# ---------------------------------------------------------------------------
 # 分页逐字表（每页最多 10 字）
-# 列：字 | 标准拼写 | 标准音素 | 修改后的拼写（可改） | 修改后的音素 | 声调（调类）
-# ---------------------------------------------------------------------------
 PAGE_SIZE = 10
 TABLE_HEADERS = ["字", "标准拼写", "标准音素", "修改后的拼写", "修改后的音素", "声调（调类）"]
 
@@ -449,12 +426,7 @@ _YUE_CHECKED_NAMES = {"1": "上阴入", "3": "中阴入", "6": "阳入"}
 
 
 def tone_category(token, lang="zh"):
-    """返回声调（调类）文本。
-
-    普通话 1-5：阴平 / 阳平 / 上声 / 去声 / 轻声；
-    粤语 1-6：阴平 / 阴上 / 阴去 / 阳平 / 阳上 / 阳去；
-    粤语只有六调，入声由入声韵尾（-p/-t/-k）判断：1 上阴入、3 中阴入、6 阳入。
-    """
+    """声调调类；粤语入声按韵尾 -p/-t/-k 判断。"""
     tok = (token or "").strip().lower()
     m = re.search(r"([0-9])$", tok)
     if not m:
@@ -475,7 +447,6 @@ def tone_category(token, lang="zh"):
 
 
 def han_units(result):
-    """按全局顺序返回可编辑汉字单元 [(seg_lang, unit), ...]。"""
     out = []
     for seg in result["segments"]:
         if not seg.get("editable"):
@@ -487,7 +458,6 @@ def han_units(result):
 
 
 def build_table_rows(result, page=0, page_size=PAGE_SIZE):
-    """构造当前页的 6 列表格数据，返回 (rows, info)。"""
     units = han_units(result)
     total = len(units)
     pages = (total + page_size - 1) // page_size if total else 0
@@ -517,7 +487,6 @@ def build_table_rows(result, page=0, page_size=PAGE_SIZE):
 
 
 def build_page_view(result, page=0, page_size=PAGE_SIZE):
-    """构造当前页的逐字视图（含多音字候选下拉用数据），返回 (view_rows, info)。"""
     units = han_units(result)
     total = len(units)
     pages = (total + page_size - 1) // page_size if total else 0
@@ -575,7 +544,6 @@ def page_label(info):
 
 
 def render_extra_html(result):
-    """非中文/不可改音片段（英文、日文等）的音素展示；没有则返回空串。"""
     parts = []
     for seg in result["segments"]:
         if seg.get("editable"):

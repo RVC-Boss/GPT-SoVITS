@@ -1,17 +1,7 @@
 # -*- coding: utf-8 -*-
-"""生成常用多音字候选读音表 GPT_SoVITS/text/char_readings.json。
+"""生成常用多音字候选表 GPT_SoVITS/text/char_readings.json。
 
-思路：单靠 pypinyin 的 heteronym 会带出大量生僻/古音/地名读音（如 六→lu4、年→ning4），
-不适合作为「多音字候选」展示。这里用 jieba 词典里每个词的词频 × pypinyin 的实际词内读音
-统计每个汉字各读音的使用权重，只保留常用读音：
-
-    - 主读音（单字默认读音）始终保留；
-    - 其余读音需满足：占比 >= 0.5% 或 词频权重 >= 160；
-    - 补充：在 jieba 词频中未出现（权重为 0）、但在 pypinyin 短语词典中出现于 >=2 个词条的
-      读音也保留（如 地→de5）。
-
-运行环境：带 pypinyin 与 jieba_fast 的 GPT-SoVITS runtime。
-    runtime/python.exe tools/build_char_readings.py
+用法：runtime/python.exe tools/build_char_readings.py
 """
 
 import json

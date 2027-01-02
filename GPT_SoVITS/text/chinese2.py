@@ -184,9 +184,7 @@ def _merge_erhua(initials: list[str], finals: list[str], word: str, pos: str) ->
 
 
 def _g2p_units(segments):
-    """在原 _g2p 流程的基础上，按字返回单元：
-    [{"char": 字, "phones": [...], "token": "ni2" 或 "", "is_han": bool}, ...]
-    """
+    """按字返回单元：char / phones / token / is_han。"""
     units = []
     g2pw_batch_results = []
     g2pw_batch_cursor = 0
@@ -320,16 +318,7 @@ def _g2p_units(segments):
 
 
 def g2p_detail(norm_text, pinyin_tokens=None, token_offset=0):
-    """按字返回 G2P 细节，可选按字覆盖拼音（用于实时预览 / 手工改音后合成）。
-
-    pinyin_tokens: 音节字符串列表（按汉字顺序），None 表示全部使用自动读音。
-    token_offset: pinyin_tokens 的起始下标（分块/分段合成时顺序消费）。
-
-    每个单元字段：
-        char, phones, token, is_han,
-        auto_token, auto_phones, edited, error, error_token,
-        note, fuzzy, standard, candidates, poly
-    """
+    """按字返回 G2P 细节；pinyin_tokens 不为 None 时按汉字顺序覆盖读音。"""
     from text.pinyin_tools import get_char_readings, parse_pinyin
 
     sentences = _split_sentences(norm_text)

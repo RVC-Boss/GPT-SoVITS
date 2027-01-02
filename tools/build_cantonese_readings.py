@@ -1,12 +1,7 @@
 # -*- coding: utf-8 -*-
-"""生成常用粤语多音字候选表 GPT_SoVITS/text/cantonese_readings.json。
+"""生成常用粤语多音字候选表 GPT_SoVITS/text/cantonese_readings.json（数据来自 rime-cantonese 词表）。
 
-数据来源：rime-cantonese 的 jyut6ping3.words.dict.yaml（词条 + 粤拼，约 22 万词）。
-统计每个字在各个粤拼读音下出现的词条数，只保留词条数 >= MIN_SUPPORT 的常用读音，
-过滤掉 ToJyutping 候选里大量生僻异读（如 六→liu1、年→lin2、十→sap1）。
-繁体字直接统计；简体字通过 OpenCC(t2s) 聚合对应繁体字的读音计数。
-
-    runtime/python.exe tools/build_cantonese_readings.py
+用法：runtime/python.exe tools/build_cantonese_readings.py
 """
 
 import json
@@ -76,12 +71,11 @@ def main():
         for r, c in readings.items():
             simp_agg[s][r] += c
 
-    # 合并：繁体字用自己的计数，简体字用聚合计数
+    # 繁体用原计数，简体用聚合计数
     merged = {}
     for ch, readings in cnt.items():
         merged[ch] = dict(readings)
     for ch, readings in simp_agg.items():
-        # 简化字本身也在词表里（如 唔/嘅）时取并集，通常两者都是同一批口语字
         base = merged.setdefault(ch, {})
         for r, c in readings.items():
             if c > base.get(r, 0):

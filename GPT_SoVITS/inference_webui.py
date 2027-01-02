@@ -699,11 +699,7 @@ from text import chinese
 
 
 def get_phones_and_bert(text, language, version, final=False, pinyin_tokens=None, cursor=None):
-    """G2P + BERT 特征。
-
-    pinyin_tokens: 编辑后的音节列表（None 表示全部自动读音；可为空列表）。
-    cursor: {"i": int} 跨文本块共享的音节消费游标，用于把编辑后的拼音按汉字顺序对齐到各分块。
-    """
+    """G2P + BERT；pinyin_tokens 为编辑后的音节，cursor 跨文本块累计消费位置。"""
     text = re.sub(r' {2,}', ' ', text)
     segments = split_lang_segments(text, language)
     textlist = [t for _, t in segments]
@@ -817,8 +813,7 @@ def audio_sr(audio, sr):
 
 
 def cut_and_prepare_texts(text, text_language, how_to_cut, verbose=True):
-    """按「怎么切」把目标文本切成待合成文本块，返回 [(原序号, 文本), ...]。
-    预览与真正合成共用此函数，保证分块与逐字拼音对齐一致。"""
+    """按 how_to_cut 切分文本，返回 [(原序号, 文本)]。"""
     if how_to_cut == i18n("凑四句一切"):
         text = cut1(text)
     elif how_to_cut == i18n("凑50字一切"):
@@ -972,7 +967,7 @@ def get_tts_wav(
     t.append(t1 - t0)
 
     chunks = cut_and_prepare_texts(text, text_language, how_to_cut)
-    # 修改后的拼音（按汉字顺序逐块消费；空/None 等价于全部自动读音）
+    # 修改后的拼音（按汉字顺序消费）
     pinyin_tokens = split_edit_tokens(pinyin_edit) if pinyin_edit else []
     edit_cursor = {"i": 0}
     audio_opt = []
@@ -993,7 +988,7 @@ def get_tts_wav(
         else:
             bert = bert2
             all_phoneme_ids = torch.LongTensor(phones2).to(device)
-        # 缓存键带上音素序列：勾选「冻结」时，改了拼音/文本也会重新生成，而仅调语速音色仍复用上次结果
+        # 缓存键带音素序列，改音后重新生成
         cache_key = (i_text, tuple(phones2))
         prepared_texts.append((cache_key, phones2, all_phoneme_ids, bert.to(device)))
     if pinyin_tokens and edit_cursor["i"] < len(pinyin_tokens):
@@ -1017,9 +1012,7 @@ def get_tts_wav(
         use_accel = t2s_model_cudagraph is not None and t2s_model_cudagraph.prepare(
             use_cuda_graph, use_flash_attention
         )
-        # 短句/特定文本下 s1+v5 偶发提前输出 EOS，语义 token 只剩 1 帧左右 → 解码出来近乎静音。
-        # 这类退化结果自动重试（不固定随机种子，每次采样不同），避免界面"合成不了/没声音"。
-        # 实测退化输出可能是 1~4 帧的静音/噪音，故要求至少 16 帧（25Hz，约 0.64 秒）才算正常
+        # 短句偶发提前 EOS（语义仅 1~4 帧，解码近静音），不足 16 帧（约 0.64s）时重试
         min_semantic_frames = 16
         max_semantic_retries = 10
 

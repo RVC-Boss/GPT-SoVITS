@@ -1,16 +1,5 @@
 # -*- coding: utf-8 -*-
-"""拼音解析 / 多音字候选工具（供 G2P 实时预览与手工改音使用）。
-
-- ``parse_pinyin(token)``：解析单个拼音音节（只用原版普通话声韵母表）。
-  1) 标准音节直接查 opencpop-strict.txt；
-  2) 非标准拼写只放宽到「原版合法声母 + 原版合法韵母」的组合（如 duang1=d+uang、biu4=b+iu、
-     fiao2=f+iao），音素仍按原版声母/韵母符号映射；
-  3) 声母或韵母不在原版表里的拼写（如 iai、ng、-h/-q 韵尾等）一律拒绝。
-  声调支持：末尾数字 0-5（0 视作轻声 5）、声调符号（ā á ǎ à 等）；
-  未标声调时默认按 1 声处理，并在 note 中说明。
-- ``split_edit_tokens(text)``：把编辑框文本拆成音节列表。
-- ``get_char_readings(char)``：返回单字的常用多音字候选读音（tone3，带数字调）。
-"""
+"""拼音解析与多音字候选（只用 opencpop-strict 的原版声韵母表）。"""
 
 import json
 import os
@@ -20,7 +9,7 @@ from functools import lru_cache
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _MAP_PATH = os.path.join(_HERE, "opencpop-strict.txt")
 
-# pinyin(无声调，含 v 写法) -> (声母符号, 韵母符号)
+# 无声调拼音 -> (声母符号, 韵母符号)
 PINYIN_TO_SYMBOL = {}
 with open(_MAP_PATH, encoding="utf-8") as _f:
     for _line in _f:
@@ -39,9 +28,9 @@ _INITIALS = [
 ]
 _ZERO_SYMBOLS = ("AA", "EE", "OO")
 
-# 零声母音节：a/ai/an/... -> (零声母占位符号, 韵母符号)
+# 零声母音节 -> (零声母符号, 韵母符号)
 _ZERO_FINALS = {}
-# 普通声母 + 韵母：orth_final -> {final_symbol: set(initials)}
+# 拼写韵母 -> {符号韵母: 声母集合}
 _ORTH_FINAL_SYMBOLS = {}
 for _k, (_cs, _vs) in PINYIN_TO_SYMBOL.items():
     if _cs in _ZERO_SYMBOLS:
@@ -57,7 +46,7 @@ for _k, (_cs, _vs) in PINYIN_TO_SYMBOL.items():
     _orth = _k[len(_ini):]
     _ORTH_FINAL_SYMBOLS.setdefault(_orth, {}).setdefault(_vs, set()).add(_ini)
 
-# 取每个拼写韵母的默认符号（冲突项在 _final_symbol 里按声母特判）
+# 默认符号；冲突项由 _final_symbol 特判
 _DEFAULT_FINAL_SYMBOL = {
     orth: next(iter(syms)) for orth, syms in _ORTH_FINAL_SYMBOLS.items()
 }
@@ -77,7 +66,7 @@ _FULLWIDTH_DIGITS = str.maketrans("０１２３４５６７８９", "0123456789"
 
 
 def _final_symbol(initial, orth):
-    """给定声母字符串和拼写韵母，返回原版 symbols2 里的韵母符号；无法识别返回 None。"""
+    """声母 + 拼写韵母 -> 韵母符号。"""
     if orth == "i":
         if initial in ("z", "c", "s"):
             return "i0"
@@ -102,24 +91,14 @@ def _final_symbol(initial, orth):
 
 
 def _zero_initial_symbol(orth):
-    """零声母音节的声母占位符号（与原版表一致：a→AA/e→EE/o→OO/i→y/u→w/ü→y）。"""
+    """零声母音节的声母符号。"""
     if not orth:
         return None
     return {"a": "AA", "e": "EE", "o": "OO", "i": "y", "u": "w", "v": "y"}.get(orth[0])
 
 
 def parse_pinyin(token):
-    """解析单个拼音音节（原版声韵母表；非标准拼写仅允许合法声母+韵母组合）。
-
-    返回 dict:
-        ok(bool)      是否解析成功
-        phones(list)  音素列表 [声母符号, 带调韵母符号]（与模型原版音素一致）
-        token(str)    规范化后的音节写法（带数字调，如 ``ni3`` / ``duang1``）
-        note(str)     处理说明（未标调、非标准组合等）
-        standard(bool) 是否标准普通话音节（在 opencpop-strict 表中）
-        fuzzy(bool)   恒为 False（保留字段兼容旧调用）
-        error(str)    失败原因（ok=False 时）
-    """
+    """解析单个拼音音节，返回 {ok, phones, token, note, standard, fuzzy, error}。"""
     res = {
         "ok": False,
         "phones": [],
@@ -137,7 +116,7 @@ def parse_pinyin(token):
     s = raw.lower().translate(_FULLWIDTH_DIGITS)
     notes = []
 
-    # 1) 声调符号 -> 字母 + 声调
+    # 声调符号 -> 字母 + 声调
     tone = 0
     buf = []
     for ch in s:
@@ -150,14 +129,14 @@ def parse_pinyin(token):
             buf.append(ch)
     s = "".join(buf)
 
-    # 2) 末尾数字声调
+    # 末尾数字声调
     m = re.search(r"([0-5])\s*$", s)
     if m:
         d = int(m.group(1))
         tone = 5 if d == 0 else d
         s = s[: m.start()]
 
-    # 3) 统一 ü -> v
+    # ü -> v
     s = s.replace("u:", "v")
 
     if not s or not re.fullmatch(r"[a-z]+", s):
@@ -168,7 +147,7 @@ def parse_pinyin(token):
         tone = 1
         notes.append("未标声调，按1声")
 
-    # 4) 标准音节直接查原版表
+    # 标准音节查表
     entry = PINYIN_TO_SYMBOL.get(s)
     if entry is not None:
         c_sym, v_sym = entry
@@ -181,7 +160,7 @@ def parse_pinyin(token):
         )
         return res
 
-    # 5) 非标准拼写：只放宽到「原版合法声母 + 原版合法韵母」组合
+    # 非标准拼写：原版声母 + 原版韵母
     initial = ""
     orth = s
     for ini in sorted(_INITIALS, key=len, reverse=True):
@@ -223,7 +202,6 @@ def parse_pinyin(token):
 
 
 def split_edit_tokens(text):
-    """把编辑框里的拼音文本拆成音节列表（空白/逗号/分号分隔）。"""
     if not text:
         return []
     text = str(text).strip()
@@ -242,12 +220,7 @@ except Exception:
 
 @lru_cache(maxsize=4096)
 def get_char_readings(char):
-    """返回单字的常用读音列表（tone3 带数字调）。
-
-    数据来自 char_readings.json（按词频从 pypinyin 读音中筛出的常用多音字读音），
-    不再使用 pypinyin heteronym 的全量生僻读音（例如 六→lu4、年→ning4 这类不会出现）。
-    未收录的字返回其单字主读音（仅 1 个，不标记为多音字）。
-    """
+    """单字常用读音（tone3）；未收录时取 pypinyin 主读音。"""
     readings = _COMMON_READINGS.get(char)
     if readings:
         return tuple(r for r in readings if parse_pinyin(r)["ok"])

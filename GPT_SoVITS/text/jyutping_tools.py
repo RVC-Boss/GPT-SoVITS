@@ -1,12 +1,5 @@
 # -*- coding: utf-8 -*-
-"""粤拼（Jyutping）解析 / 多音字候选工具（供粤语 G2P 预览与改音使用）。
-
-- ``parse_jyutping_token(token)``：宽松解析单个粤拼音节，支持 1-6 声调数字；
-  未标调按 1 声；不合法拼写按最接近的合法粤语音节近似（如 xei3 → sei3/hei3）。
-  音素映射直接复用 cantonese.jyuping_to_initials_finals_tones，保证与原有 G2P 一致。
-- ``get_char_readings_yue(char)``：常用多音字候选读音，来自 cantonese_readings.json
-  （rime-cantonese 词表按词条数筛选，避免 ToJyutping 候选里大量生僻异读）。
-"""
+"""粤拼解析与多音字候选（供粤语 G2P 预览与改音使用）。"""
 
 import difflib
 import json
@@ -35,7 +28,7 @@ def _build_valid_bases():
         for r in [n + c for n in _NUCLEUS for c in _CODA] + _RHYME_EXTRA:
             if _JYUTPING_RE.fullmatch(o + r + "1"):
                 bases.add(o + r)
-    # 成音节鼻音（唔 m4 / 吴 ng4 等口语读音）
+    # 成音节鼻音 m / ng
     bases.update({"m", "ng"})
     return bases
 
@@ -45,10 +38,7 @@ _VALID_BASES_SORTED = sorted(_VALID_BASES)
 
 
 def parse_jyutping_token(token):
-    """宽松解析单个粤拼音节。
-
-    返回 dict: ok, phones, token, note, standard, fuzzy, error
-    """
+    """返回 ok, phones, token, note, standard, fuzzy, error。"""
     res = {
         "ok": False,
         "phones": [],
@@ -78,7 +68,6 @@ def parse_jyutping_token(token):
         standard = not notes
         fuzzy = False
     else:
-        # 不做近似替换：无法识别就明确报错，由合成层回退自动读音
         res["error"] = f'无法识别的粤拼"{base}"（不做近似）'
         return res
 
@@ -103,7 +92,7 @@ def parse_jyutping_token(token):
 
 @lru_cache(maxsize=4096)
 def get_char_readings_yue(char):
-    """返回单字常用粤拼读音列表；未收录则返回 ToJyutping 的单字默认读音（单个）。"""
+    """单字常用粤拼；未收录时取 ToJyutping 默认读音。"""
     readings = _YUE_READINGS.get(char)
     if readings:
         out = [r for r in readings if re.fullmatch(r"[a-z]+[1-6]", r or "")]

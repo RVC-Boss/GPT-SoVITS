@@ -1,10 +1,5 @@
 # -*- coding: utf-8 -*-
-"""G2P 预览面板（分页 + 直接修改 + 多音字候选下拉）的 Gradio 组件与回调。
-
-主推理页（inference_webui）与并行推理页（inference_webui_fast）共用。
-每页最多 10 个汉字；列：字 | 标准拼写 | 标准音素 | 修改后的拼写（可改） | 多音字候选（下拉） |
-修改后的音素 | 声调（调类）。修改后点「合成语音」按修改后的读音合成。
-"""
+"""G2P 预览面板（分页、改拼音、多音字下拉），两个推理页共用。"""
 
 import html
 import traceback
@@ -90,13 +85,11 @@ def _mod_html(r):
 
 
 def _dd_updates(r):
-    """返回多音字候选下拉的更新。"""
     choices = list(r["cands"]) if r and r.get("cands") else []
     return gr.update(choices=choices, value=(r.get("dd_value") if r else None), interactive=len(choices) > 1)
 
 
 def create_panel():
-    """在 Gradio Blocks 上下文内创建预览面板组件，返回 dict。"""
     with gr.Group():
         gr.HTML(_CSS)
         gr.Markdown(
@@ -168,7 +161,6 @@ def create_panel():
 
 
 def wire_panel(panel, text_comp, lang_comp, version_getter, dict_getter):
-    """把面板回调接到目标文本/语种输入组件，返回 panel（含 refresh / outputs）。"""
     rows = panel["rows"]
     full_outputs = []
     for r in rows:
@@ -234,7 +226,6 @@ def wire_panel(panel, text_comp, lang_comp, version_getter, dict_getter):
         return cur
 
     def on_row_text(local_idx, value, text, lang_label, page_no, tokens_text):
-        """单行「修改后的拼写」输入：更新该字读音并重算。"""
         try:
             res0 = _res(text, lang_label, None)
             auto_tokens = _gp.auto_tokens_list(res0)
@@ -266,7 +257,6 @@ def wire_panel(panel, text_comp, lang_comp, version_getter, dict_getter):
             return [gr.update(), gr.update(), gr.update(value=_err_html(exc)), gr.update(value=""), tokens_text]
 
     def on_row_select(local_idx, selected, text, lang_label, page_no, tokens_text):
-        """多音字候选下拉选择：写回该行拼音并重算。"""
         try:
             if selected is None or str(selected).strip() == "":
                 return [gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), tokens_text]
@@ -283,7 +273,7 @@ def wire_panel(panel, text_comp, lang_comp, version_getter, dict_getter):
             if gidx >= total:
                 return [gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), tokens_text]
             if str(selected).strip() == cur[gidx]:
-                # 已是该读音（含程序化回填触发的 change）：不重复刷新，避免事件循环
+                # 程序化回填也会触发 change，同值直接跳过
                 return [gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), tokens_text]
             cur[gidx] = str(selected).strip()
             tokens_text2 = " ".join(cur)
