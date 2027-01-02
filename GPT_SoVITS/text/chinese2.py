@@ -70,10 +70,16 @@ def replace_punctuation(text):
     return replaced_text
 
 
-def g2p(text):
+def _split_sentences(text):
     pattern = r"(?<=[{0}])\s*".format("".join(punctuation))
-    sentences = [i for i in re.split(pattern, text) if i.strip() != ""]
-    phones, word2ph = _g2p(sentences)
+    return [i for i in re.split(pattern, text) if i.strip() != ""]
+
+
+def g2p(text):
+    sentences = _split_sentences(text)
+    units = _g2p_units(sentences)
+    phones = [p for u in units for p in u["phones"]]
+    word2ph = [len(u["phones"]) for u in units]
     return phones, word2ph
 
 
@@ -177,9 +183,11 @@ def _merge_erhua(initials: list[str], finals: list[str], word: str, pos: str) ->
     return new_initials, new_finals
 
 
-def _g2p(segments):
-    phones_list = []
-    word2ph = []
+def _g2p_units(segments):
+    """在原 _g2p 流程的基础上，按字返回单元：
+    [{"char": 字, "phones": [...], "token": "ni2" 或 "", "is_han": bool}, ...]
+    """
+    units = []
     g2pw_batch_results = []
     g2pw_batch_cursor = 0
     processed_segments = [re.sub("[a-zA-Z]+", "", seg) for seg in segments]
@@ -248,14 +256,19 @@ def _g2p(segments):
             finals = sum(finals, [])
             # print("g2pw结果",initials,finals)
 
-        for c, v in zip(initials, finals):
+        assert len(initials) == len(finals) == len(seg), (
+            seg,
+            len(initials),
+            len(finals),
+            len(seg),
+        )
+        for idx, (c, v) in enumerate(zip(initials, finals)):
             raw_pinyin = c + v
             # NOTE: post process for pypinyin outputs
             # we discriminate i, ii and iii
             if c == v:
                 assert c in punctuation
-                phone = [c]
-                word2ph.append(1)
+                units.append({"char": seg[idx], "phones": [c], "token": "", "is_han": False})
             else:
                 v_without_tone = v[:-1]
                 tone = v[-1]
@@ -295,11 +308,68 @@ def _g2p(segments):
                 assert pinyin in pinyin_to_symbol_map.keys(), (pinyin, seg, raw_pinyin)
                 new_c, new_v = pinyin_to_symbol_map[pinyin].split(" ")
                 new_v = new_v + tone
-                phone = [new_c, new_v]
-                word2ph.append(len(phone))
+                units.append(
+                    {
+                        "char": seg[idx],
+                        "phones": [new_c, new_v],
+                        "token": pinyin + tone,
+                        "is_han": True,
+                    }
+                )
+    return units
 
-            phones_list += phone
-    return phones_list, word2ph
+
+def g2p_detail(norm_text, pinyin_tokens=None, token_offset=0):
+    """按字返回 G2P 细节，可选按字覆盖拼音（用于实时预览 / 手工改音后合成）。
+
+    pinyin_tokens: 音节字符串列表（按汉字顺序），None 表示全部使用自动读音。
+    token_offset: pinyin_tokens 的起始下标（分块/分段合成时顺序消费）。
+
+    每个单元字段：
+        char, phones, token, is_han,
+        auto_token, auto_phones, edited, error, error_token,
+        note, fuzzy, standard, candidates, poly
+    """
+    from text.pinyin_tools import get_char_readings, parse_pinyin
+
+    sentences = _split_sentences(norm_text)
+    units = _g2p_units(sentences)
+    han_idx = 0
+    for u in units:
+        u["auto_phones"] = list(u["phones"])
+        u["auto_token"] = u["token"]
+        u["edited"] = False
+        u["error"] = False
+        u["error_token"] = ""
+        u["note"] = ""
+        u["fuzzy"] = False
+        u["standard"] = True
+        if not u["is_han"]:
+            u["candidates"] = []
+            u["poly"] = False
+            continue
+        auto_token = u["auto_token"]
+        cands = list(get_char_readings(u["char"]))
+        u["poly"] = len(cands) > 1
+        u["candidates"] = cands
+        if pinyin_tokens is not None:
+            pos = token_offset + han_idx
+            if pos < len(pinyin_tokens):
+                raw = pinyin_tokens[pos]
+                r = parse_pinyin(raw)
+                if r["ok"]:
+                    u["phones"] = list(r["phones"])
+                    u["token"] = r["token"]
+                    u["note"] = r["note"]
+                    u["fuzzy"] = r["fuzzy"]
+                    u["standard"] = r["standard"]
+                    u["edited"] = (u["phones"] != u["auto_phones"]) or (r["token"] != auto_token)
+                else:
+                    u["error"] = True
+                    u["error_token"] = raw
+                    u["note"] = r["error"]
+        han_idx += 1
+    return units
 
 
 def replace_punctuation_with_en(text):

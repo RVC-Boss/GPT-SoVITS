@@ -212,6 +212,82 @@ def g2p(text):
     return phones, word2ph
 
 
+def g2p_detail(norm_text, jyutping_tokens=None, token_offset=0):
+    """按字返回粤语 G2P 细节，可选按字覆盖粤拼（用于实时预览 / 手工改音后合成）。
+
+    jyutping_tokens: 粤拼音节列表（按汉字顺序），None 表示全部自动读音。
+    token_offset: jyutping_tokens 的起始下标（分块/分段合成时顺序消费）。
+    返回字段与 chinese2.g2p_detail 保持一致，便于前端统一渲染。
+    """
+    from text.jyutping_tools import get_char_readings_yue, parse_jyutping_token
+
+    jyutping_array = get_jyutping(norm_text)
+    if len(jyutping_array) != len(norm_text):
+        raise ValueError(f"粤拼对齐失败: {len(jyutping_array)} != {len(norm_text)}")
+    units = []
+    han_idx = 0
+    for ch, tok in zip(norm_text, jyutping_array):
+        is_han = tok != ch
+        if not is_han:
+            phones, _w2p = jyuping_to_initials_finals_tones([tok])
+            units.append(
+                {
+                    "char": ch,
+                    "phones": list(phones),
+                    "token": "",
+                    "is_han": False,
+                    "auto_token": "",
+                    "auto_phones": list(phones),
+                    "edited": False,
+                    "error": False,
+                    "error_token": "",
+                    "note": "",
+                    "fuzzy": False,
+                    "standard": True,
+                    "candidates": [],
+                    "poly": False,
+                }
+            )
+            continue
+        auto_phones, _w2p = jyuping_to_initials_finals_tones([tok])
+        cands = list(get_char_readings_yue(ch))
+        unit = {
+            "char": ch,
+            "phones": list(auto_phones),
+            "token": tok,
+            "is_han": True,
+            "auto_token": tok,
+            "auto_phones": list(auto_phones),
+            "edited": False,
+            "error": False,
+            "error_token": "",
+            "note": "",
+            "fuzzy": False,
+            "standard": True,
+            "candidates": cands,
+            "poly": len(cands) > 1,
+        }
+        if jyutping_tokens is not None:
+            pos = token_offset + han_idx
+            if pos < len(jyutping_tokens):
+                raw = jyutping_tokens[pos]
+                r = parse_jyutping_token(raw)
+                if r["ok"]:
+                    unit["phones"] = list(r["phones"])
+                    unit["token"] = r["token"]
+                    unit["note"] = r["note"]
+                    unit["fuzzy"] = r["fuzzy"]
+                    unit["standard"] = r["standard"]
+                    unit["edited"] = (unit["phones"] != unit["auto_phones"]) or (r["token"] != tok)
+                else:
+                    unit["error"] = True
+                    unit["error_token"] = raw
+                    unit["note"] = r["error"]
+        han_idx += 1
+        units.append(unit)
+    return units
+
+
 if __name__ == "__main__":
     # text = "啊！但是《原神》是由,米哈\游自主，  [研发]的一款全.新开放世界.冒险游戏"
     text = "佢個鋤頭太短啦。"
